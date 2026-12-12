@@ -1,0 +1,40 @@
+# ContentSkills in its one-person mode, for a computer on your own network (docs/LAN.md). Coolify can deploy this file
+# as it is ("Docker Compose" build pack); on any machine with Docker:
+#
+#   PUBLIC_HOST=media-box.lan docker compose up -d --build
+#
+# PUBLIC_HOST is the one setting: the name (or IP address) the other computers on your network reach this one by. Then
+# open http://<PUBLIC_HOST>:3000 and connect an agent at http://<PUBLIC_HOST>:4100/mcp.
+#
+# There is no sign-in: anyone who can reach these ports can use it. Keep it on a network you trust.
+services:
+  contentskills:
+    build:
+      context: .
+      dockerfile: packages/local/Dockerfile
+      args:
+        PUBLIC_HOST: ${PUBLIC_HOST:?Set PUBLIC_HOST to this server's name or IP address on your network}
+        # "--lite" for a smaller image without the footage tools (videos from a topic or script only).
+        SETUP_FLAGS: ${SETUP_FLAGS:-}
+    environment:
+      # Must be the name the image was built with.
+      PUBLIC_HOST: ${PUBLIC_HOST}
+      CONTENTSKILLS_HOST: 0.0.0.0
+      LOG_LEVEL: ${LOG_LEVEL:-warn}
+      JOB_TIMEOUT_MINUTES: ${JOB_TIMEOUT_MINUTES:-45}
+    # Published on the same numbers: the links ContentSkills writes say these ports.
+    ports:
+      - "3000:3000" # the web app
+      - "4000:4000" # the API (and the files it serves)
+      - "4100:4100" # the agent (MCP) server
+      - "4200:4200" # the preview
+    volumes:
+      # Your videos, uploads, settings and database. Back this up; never delete it to "start clean".
+      - contentskills-data:/app/.data
+    # Chrome and the video tools share memory through /dev/shm.
+    shm_size: 1gb
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+volumes:
+  contentskills-data:
