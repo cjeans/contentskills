@@ -41,4 +41,19 @@ describe('who a local install answers', () => {
       expect(isLocalOrigin(origin), origin).toBe(false);
     }
   });
+
+  it('also takes the one name the person gave this computer on their network, and nothing that merely contains it', () => {
+    const names = ['media-box.lan'];
+    for (const host of ['media-box.lan', 'media-box.lan:3000', 'MEDIA-BOX.LAN:4100', 'localhost:4000']) {
+      expect(isLocalHost(host, names), host).toBe(true);
+    }
+    for (const host of ['media-box.lan.evil.example', 'evil-media-box.lan', 'media-box.lan:', 'media-box.lan:4100/x', 'media-box.lan:4100.evil.example', 'other.lan:3000']) {
+      expect(isLocalHost(host, names), host).toBe(false);
+    }
+    expect(isLocalHost('media-box.lan:3000'), 'without the name given').toBe(false);
+    expect(isLocalOrigin('http://media-box.lan:3000', names)).toBe(true);
+    expect(isLocalOrigin('http://media-box.lan.evil.example:3000', names)).toBe(false);
+    expect(isLocalHost('192.168.1.20:4100', ['192.168.1.20'])).toBe(true);
+    expect(isLocalHost('192.168.1.200:4100', ['192.168.1.20'])).toBe(false);
+  });
 });

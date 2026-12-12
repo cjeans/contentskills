@@ -76,6 +76,15 @@ describe('the preview on a person’s own computer', () => {
     }
     await local.close();
 
+    // Served to the person's own network under a name they chose, that name is answered too, and still no other.
+    const lan = buildPreviewServer({ db, storage: createMemoryStorage(), pipelineDir, secret: SECRET, webOrigins: ['http://media-box.lan:3000'], localOnly: true, localNames: ['media-box.lan'], logLevel: 'silent' });
+    await lan.ready();
+    const askLan = (host: string) => lan.inject({ method: 'GET', url: '/pipeline/draft/index.html', headers: { host } });
+    expect((await askLan('media-box.lan:4200')).statusCode).toBe(200);
+    expect((await askLan('localhost:4200')).statusCode).toBe(200);
+    expect((await askLan('media-box.lan.evil.example:4200')).statusCode).toBe(403);
+    await lan.close();
+
     // A hosted preview answers at whatever name it is given.
     expect((await get('/pipeline/draft/index.html', { host: 'preview.example.com' })).statusCode).toBe(200);
   });

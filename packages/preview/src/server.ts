@@ -35,6 +35,8 @@ export interface PreviewOptions {
   localFile?: (storageKey: string) => string;
   /** Set on a person's own computer: answer only a request that names this computer, never one sent through another name. */
   localOnly?: boolean;
+  /** With `localOnly`: the name the person gave this computer on their own network (PUBLIC_HOST), answered as well. */
+  localNames?: string[];
   logLevel?: string;
   isDev?: boolean;
 }
@@ -81,8 +83,8 @@ export function buildPreviewServer(options: PreviewOptions): FastifyInstance {
 
   if (options.localOnly) {
     app.addHook('onRequest', async (request, reply) => {
-      if (isLocalHost(request.headers.host)) return;
-      return reply.status(403).type('text/plain').send('This ContentSkills runs on one computer and only answers at its own address there (localhost).');
+      if (isLocalHost(request.headers.host, options.localNames)) return;
+      return reply.status(403).type('text/plain').send(`This ContentSkills runs on one computer and only answers at its own address there (${['localhost', ...(options.localNames ?? [])].join(' or ')}).`);
     });
   }
 

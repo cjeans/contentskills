@@ -6,10 +6,15 @@ import type { NextConfig } from 'next';
 const rootEnv = resolve(import.meta.dirname, '../../.env');
 if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
 
-/** The `Host` of a request made to this computer by its own name. Next compares the name without its port. */
+/**
+ * The `Host` of a request made to this computer by its own name. Next compares the name without its port. Served to
+ * the person's own network (docs/LAN.md), the one name they gave the computer there (PUBLIC_HOST) is its own too.
+ */
+const publicHost = (process.env.PUBLIC_HOST ?? '').trim().toLowerCase();
 const NAMES_THIS_COMPUTER = [
   { type: 'host' as const, value: 'localhost' },
   { type: 'host' as const, value: '127\\.0\\.0\\.1' },
+  ...(/^[a-z0-9.-]+$/.test(publicHost) && publicHost !== 'localhost' ? [{ type: 'host' as const, value: publicHost.replaceAll('.', '\\.') }] : []),
 ];
 
 const config: NextConfig = {

@@ -1,0 +1,13 @@
+# The local-mode image (packages/local/Dockerfile) and the worker image build from this folder: send them the source,
+# never what a run made or what holds secrets.
+.git
+**/node_modules
+.data
+.pipeline
+.pipeline-quick
+**/.next
+**/dist
+**/.turbo
+.env
+.env.*
+**/*.part

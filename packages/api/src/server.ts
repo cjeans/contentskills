@@ -64,6 +64,8 @@ export interface ServerOptions {
   trustProxy?: boolean;
   /** Set on a person's own computer: answer only a request that names this computer, never one sent through another name. */
   localOnly?: boolean;
+  /** With `localOnly`: the name the person gave this computer on their own network (PUBLIC_HOST), answered as well. */
+  localNames?: string[];
 }
 
 export async function buildServer(deps: ServerDeps, options: ServerOptions): Promise<FastifyInstance> {
@@ -112,9 +114,9 @@ export async function buildServer(deps: ServerDeps, options: ServerOptions): Pro
 
   if (options.localOnly) {
     app.addHook('onRequest', async (request) => {
-      if (isLocalHost(request.headers.host)) return;
+      if (isLocalHost(request.headers.host, options.localNames)) return;
       request.log.warn({ host: request.headers.host }, 'refused a request that does not name this computer');
-      throw new ClientError(403, 'not_local', 'This ContentSkills runs on one computer and only answers at its own address there (localhost).');
+      throw new ClientError(403, 'not_local', `This ContentSkills runs on one computer and only answers at its own address there (${['localhost', ...(options.localNames ?? [])].join(' or ')}).`);
     });
   }
 
