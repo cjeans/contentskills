@@ -4,6 +4,8 @@ For developers who want to host ContentSkills for other people, or ship it under
 
 To make videos on your own computer you need none of this: no Supabase, no Redis, no Docker, no account. See
 [README.md](../README.md).
+To run the one-person mode on a server on your own network (one container, no accounts, for example through
+Coolify), see [LAN.md](LAN.md).
 
 ## The two ways it runs
 
