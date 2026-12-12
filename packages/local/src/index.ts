@@ -9,7 +9,10 @@
 //   the queue       in memory, in two lines: long jobs (making a video) one at a time, and short ones (the storyboard's
 //                   pictures) one at a time beside them, each line in a run folder of its own
 //   sign-in         none. This computer's one user is whoever opens the web app; their agent connects without a key.
-// Everything listens on this computer only (127.0.0.1).
+// Everything listens on this computer only (127.0.0.1), unless it is told to serve the person's own network:
+//   CONTENTSKILLS_HOST=0.0.0.0   the address every listener binds to
+//   PUBLIC_HOST=media-box.lan    the name the other computers reach it by: every link it writes uses it, and it is the
+//                                one name besides localhost that is answered (docs/LAN.md)
 import { makeDeps } from '@contentskills/api/deps';
 import { buildServer } from '@contentskills/api/server';
 import { openLocalDatabase } from '@contentskills/db/local';
@@ -36,10 +39,26 @@ import pino from 'pino';
 const root = resolve(import.meta.dirname, '../../..');
 const dataDir = resolve(process.env.CONTENTSKILLS_DATA ?? join(root, '.data'));
 const pipelineDir = resolve(process.env.PIPELINE_DIR ?? join(root, '.pipeline'));
-const HOST = '127.0.0.1';
+const HOSTNAME = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
+const hostSetting = (name: string, fallback: string) => {
+  const value = process.env[name]?.trim() || fallback;
+  if (value === '::' || HOSTNAME.test(value)) return value;
+  console.error(`${name} is "${value}": give a host name or an IPv4 address, such as media-box.lan or 192.168.1.20.`);
+  process.exit(1);
+};
+const HOST = hostSetting('CONTENTSKILLS_HOST', '127.0.0.1');
+const PUBLIC_HOST = hostSetting('PUBLIC_HOST', 'localhost').toLowerCase();
+const LOOPBACK = /^(localhost|127\.0\.0\.1)$/;
+/** Besides localhost, the names a request may use: the one the person gave this computer on their network. */
+const localNames = LOOPBACK.test(PUBLIC_HOST) ? [] : [PUBLIC_HOST];
 const port = (name: string, fallback: number) => Number(process.env[name] ?? fallback);
 const PORTS = { web: port('WEB_PORT', 3000), api: port('API_PORT', 4000), mcp: port('MCP_PORT', 4100), preview: port('PREVIEW_PORT', 4200) };
-const url = (name: keyof typeof PORTS) => `http://localhost:${PORTS[name]}`;
+/** The address a browser or an agent uses: what every link handed out says. */
+const url = (name: keyof typeof PORTS) => `http://${PUBLIC_HOST}:${PORTS[name]}`;
+/** The address one service here uses to call another, never through the network name. */
+const internalUrl = (name: keyof typeof PORTS) => `http://${HOST === '0.0.0.0' || HOST === '::' ? '127.0.0.1' : HOST}:${PORTS[name]}`;
+/** The web app's addresses: by its network name, and by localhost on the computer itself. */
+const webOrigins = [...new Set([url('web'), `http://localhost:${PORTS.web}`])];
 const log = pino({ level: process.env.LOG_LEVEL ?? 'warn', transport: { target: 'pino-pretty' } });
 const say = (text: string) => console.log(text);
 
@@ -88,11 +107,23 @@ const identity: Identity = existsSync(identityFile)
   ? (JSON.parse(readFileSync(identityFile, 'utf8')) as Identity)
   : { userId: randomUUID(), userToken: secret(), agentToken: secret(), storageSecret: secret(), previewSecret: secret(), secretsKey: randomBytes(32).toString('base64') };
 if (!existsSync(identityFile)) writeFileSync(identityFile, `${JSON.stringify(identity, null, 2)}\n`, { mode: 0o600 });
+// A web app built ahead of time (NODE_ENV=production, as in the container image) has the token it calls the API with
+// built into its scripts, so it cannot learn this install's: it brings its own (CONTENTSKILLS_WEB_TOKEN), which then
+// stands for the person as well. The install's own token still does, for this folder's scripts (smoke, theme:export).
+const webToken = process.env.CONTENTSKILLS_WEB_TOKEN?.trim() || identity.userToken;
+if (webToken.length < 32) {
+  console.error('CONTENTSKILLS_WEB_TOKEN is too short: use at least 32 random characters.');
+  process.exit(1);
+}
+const isPerson = (token: string | undefined) => token === identity.userToken || token === webToken;
+if (HOST !== '127.0.0.1' && HOST !== 'localhost' && localNames.length === 0) {
+  say(`Listening on ${HOST}, but PUBLIC_HOST is not set: other computers will be refused, and links will say localhost. Set PUBLIC_HOST to this computer's name on your network.`);
+}
 
 /** No accounts here: the two tokens of this install stand for its one user, as themselves or through their agent. */
 const verifier: TokenVerifier = {
   async verify(token) {
-    const who = token === identity.userToken ? null : token === identity.agentToken ? 'local-agent' : undefined;
+    const who = isPerson(token) ? null : token === identity.agentToken ? 'local-agent' : undefined;
     if (who === undefined) return { t: 'invalid', reason: 'This is not a token of this install.' };
     return { t: 'ok', identity: { userId: identity.userId, email: 'you@this-computer', expiresAt: Math.floor(Date.now() / 1000) + 3600, clientId: who } };
   },
@@ -153,7 +184,7 @@ const api = await buildServer(
     allowThemePython: true,
     secretsKey: identity.secretsKey,
   }),
-  { webOrigins: [url('web')], logLevel: log.level, isDev: true, preview: { url: url('preview'), secret: identity.previewSecret }, trustProxy: false, localOnly: true },
+  { webOrigins, logLevel: log.level, isDev: true, preview: { url: url('preview'), secret: identity.previewSecret }, trustProxy: false, localOnly: true, localNames },
 );
 const TYPES: Record<string, string> = {
   '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.m4v': 'video/mp4', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4',
@@ -166,7 +197,7 @@ const TYPES: Record<string, string> = {
 // here; `npm run theme:export -- <name>` calls it.
 api.post('/local/themes/:slug/export', async (request, reply) => {
   const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1];
-  if (token !== identity.userToken && token !== identity.agentToken) return reply.status(401).send({ message: 'This is only for this computer’s own user.' });
+  if (!isPerson(token) && token !== identity.agentToken) return reply.status(401).send({ message: 'This is only for this computer’s own user.' });
   const { slug } = request.params as { slug: string };
   if (!/^[a-z0-9][a-z0-9-]{1,39}$/.test(slug)) return reply.status(400).send({ message: 'A theme name uses lowercase letters, digits and hyphens.' });
   const row = await db.selectFrom('themes').select(['id', 'slug', 'title', 'extends', 'manifest']).where('owner_id', '=', identity.userId).where('slug', '=', slug).executeTakeFirst();
@@ -249,16 +280,17 @@ await api.register(async (files) => {
 });
 
 // --- The preview service and the agent server
-const preview = buildPreviewServer({ db, storage, pipelineDir, secret: identity.previewSecret, webOrigins: [url('web')], localFile: (key) => storage.fileOf(key), localOnly: true, logLevel: log.level, isDev: true });
+const preview = buildPreviewServer({ db, storage, pipelineDir, secret: identity.previewSecret, webOrigins, localFile: (key) => storage.fileOf(key), localOnly: true, localNames, logLevel: log.level, isDev: true });
 const mcp = buildMcpHttpServer({
   verifier,
   tools,
-  apiUrl: url('api'),
+  apiUrl: internalUrl('api'),
   publicUrl: url('mcp'),
   webUrl: url('web'),
   authorizationServer: url('api'),
   // An agent on this computer needs no key: it is this install's agent.
   localToken: identity.agentToken,
+  localNames,
   logLevel: log.level,
   isDev: true,
 });
@@ -290,7 +322,9 @@ const web = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['next', pro
     MCP_URL: url('mcp'),
     // Where a request that names another host is sent (next.config.ts): the pages are this computer's only.
     WEB_URL: url('web'),
-    NEXT_PUBLIC_LOCAL_TOKEN: identity.userToken,
+    NEXT_PUBLIC_LOCAL_TOKEN: webToken,
+    // The one name besides localhost the pages are served under (next.config.ts).
+    PUBLIC_HOST: localNames[0] ?? '',
   },
 });
 let ready = false;
@@ -303,7 +337,7 @@ ContentSkills is running.
 
   Open            ${url('web')}
   Connect Claude  claude mcp add --transport http contentskills ${url('mcp')}/mcp
-  Other agents    add an MCP server at ${url('mcp')}/mcp  (no key needed on this computer)
+  Other agents    add an MCP server at ${url('mcp')}/mcp  (no key needed${localNames.length > 0 ? ': anyone who can reach this address can use it' : ' on this computer'})
 
 Leave this window open while you work. Press Ctrl+C to stop.`);
   } else if (/error/i.test(text) && !/warn/i.test(text)) process.stderr.write(text);
