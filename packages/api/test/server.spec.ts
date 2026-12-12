@@ -97,3 +97,24 @@ describe('API on a person’s own computer', () => {
     expect(await local.db.selectFrom('users').select('id').execute()).toEqual([]);
   });
 });
+
+describe('API on a person’s own computer, served to their network', () => {
+  let lan: Harness;
+
+  beforeAll(async () => {
+    lan = await startHarness({ localOnly: true, localNames: ['media-box.lan'] });
+  });
+
+  afterAll(() => lan.close());
+
+  it('answers the name the person gave it as well as localhost, and still refuses any other', async () => {
+    for (const host of ['media-box.lan:4000', 'localhost:4000']) {
+      expect((await lan.app.inject({ method: 'GET', url: '/health', headers: { host } })).statusCode, host).toBe(200);
+    }
+    for (const host of ['media-box.lan.evil.example:4000', 'evil.example']) {
+      const refused = await lan.app.inject({ method: 'GET', url: '/health', headers: { host } });
+      expect(refused.statusCode, host).toBe(403);
+      expect(refused.json().message).toContain('media-box.lan');
+    }
+  });
+});

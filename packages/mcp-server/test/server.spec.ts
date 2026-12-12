@@ -151,4 +151,26 @@ describe('MCP server on a person’s own computer', () => {
     expect((await local.inject({ method: 'GET', url: '/health', headers: { host: 'evil.example' } })).statusCode).toBe(403);
     expect(seen.length).toBe(before);
   });
+
+  it('answers the name the person gave this computer on their network, from an agent or a page served there', async () => {
+    const lan = buildMcpHttpServer({
+      verifier: createTokenVerifier({ authUrl: AUTH_URL, jwtSecret: SECRET }),
+      tools,
+      apiUrl: 'http://api.test',
+      publicUrl: 'http://media-box.lan:4100',
+      webUrl: 'http://media-box.lan:3000',
+      authorizationServer: 'http://media-box.lan:4000',
+      localToken,
+      localNames: ['media-box.lan'],
+      fetch: async () => Response.json({}),
+      logLevel: 'silent',
+    });
+    const ask = (host: string, origin?: string) => lan.inject({ method: 'GET', url: '/health', headers: { host, ...(origin ? { origin } : {}) } });
+    expect((await ask('media-box.lan:4100')).statusCode).toBe(200);
+    expect((await ask('media-box.lan:4100', 'http://media-box.lan:3000')).statusCode).toBe(200);
+    expect((await ask('localhost:4100')).statusCode).toBe(200);
+    expect((await ask('media-box.lan.evil.example:4100')).statusCode).toBe(403);
+    expect((await ask('media-box.lan:4100', 'https://evil.example')).statusCode).toBe(403);
+    await lan.close();
+  });
 });

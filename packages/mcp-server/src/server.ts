@@ -15,6 +15,8 @@ export interface McpHttpOptions {
   webUrl: string;
   /** Local mode only: the token used for a request that brings none. Never set on a hosted service. */
   localToken?: string;
+  /** Local mode only: the name the person gave this computer on their own network (PUBLIC_HOST), answered as well as localhost. */
+  localNames?: string[];
   /** The OAuth authorization server clients are sent to: the Supabase auth project. */
   authorizationServer: string;
   fetch?: typeof fetch;
@@ -43,7 +45,7 @@ export function buildMcpHttpServer(options: McpHttpOptions): FastifyInstance {
   // must name this computer, and if a web page sent it, that page must be served from this computer too.
   if (options.localToken) {
     app.addHook('onRequest', async (request, reply) => {
-      if (isLocalHost(request.headers.host) && isLocalOrigin(request.headers.origin)) return;
+      if (isLocalHost(request.headers.host, options.localNames) && isLocalOrigin(request.headers.origin, options.localNames)) return;
       request.log.warn({ host: request.headers.host, origin: request.headers.origin }, 'refused a request that is not from this computer');
       return reply.status(403).send({
         jsonrpc: '2.0',
